@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.forge/
+.opencode/
+*.log
+.DS_Store

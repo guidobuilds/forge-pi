@@ -1,0 +1,7 @@
+{
+  "forge": "eda68cad4fd86ca46f82eee8762844a0b792603c4bd1ef64ce997f0d9a55556c",
+  "forge-worker": "84464f3c9b0119e6bfdfb4a4bff0d1ace23fe3e8e0c0c8b41fcde54cbc9819d6",
+  "forge-planner": "db4f17d3ee1247a5c5aaf2a7bb9c7f17edc5f69865efe2ae473d4fef0228f311",
+  "forge-seeker": "a213235f1002e2c60fbb9065ac05886624f926f3af1c3475106993ffbc8f809f",
+  "forge-adversary": "7e9eb907ef2341aed5ba36212de8451147412779debdf0170d195024bd2a681c"
+}
