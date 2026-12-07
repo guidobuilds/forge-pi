@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -42,5 +42,52 @@ test("config rejects unknown keys with a typed message", () => {
   assert.throws(
     () => loadConfig(root, join(root, "missing-user.json")),
     /Unknown Forge config key "unknownKey"/,
+  );
+});
+
+test("config loads per-agent models and effort profiles, merging user and project", () => {
+  const root = tempProject();
+  const user = join(root, "user.json");
+  const project = join(root, ".forge", "config.json");
+  writeFileSync(
+    user,
+    JSON.stringify({
+      agents: { "forge-seeker": { model: "anthropic/claude-haiku-4-5", thinking: "low" } },
+      effortProfiles: { low: { thinking: "minimal" } },
+    }),
+  );
+  writeFileSync(
+    project,
+    JSON.stringify({
+      agents: { "forge-worker": { model: "inherit", thinking: "high" } },
+    }),
+  );
+
+  const config = loadConfig(root, user);
+  assert.equal(config.agents["forge-seeker"]?.model, "anthropic/claude-haiku-4-5");
+  assert.equal(config.agents["forge-worker"]?.thinking, "high");
+  assert.equal(config.effortProfiles.low?.thinking, "minimal");
+  assert.equal(config.effortProfiles.high?.thinking, "high");
+});
+
+test("config rejects an invalid thinking level and an unknown nested field", () => {
+  const badThinking = tempProject({
+    ".forge/config.json": JSON.stringify({
+      agents: { "forge-worker": { thinking: "ultra" } },
+    }),
+  });
+  assert.throws(
+    () => loadConfig(badThinking, join(badThinking, "missing-user.json")),
+    /agents\.forge-worker\.thinking/,
+  );
+
+  const badField = tempProject({
+    ".forge/config.json": JSON.stringify({
+      agents: { "forge-worker": { temperature: 1 } },
+    }),
+  });
+  assert.throws(
+    () => loadConfig(badField, join(badField, "missing-user.json")),
+    /unknown agents\.forge-worker field "temperature"/,
   );
 });

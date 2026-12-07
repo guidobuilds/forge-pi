@@ -1,11 +1,33 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { Type } from "typebox";
 
 import { loadRegistry } from "../agents/registry.js";
-import type { ForgeConfig } from "../config.js";
+import type { ForgeConfig, ThinkingLevel } from "../config.js";
 import type { ForgeExtensionApi } from "../extension.js";
+import { resolveSelection, type ModelRef } from "../models/resolve.js";
 import { isForgeActive } from "../commands/activate.js";
+import { readApproval } from "../state/approval.js";
+import { reconcileRuns } from "../state/runs.js";
+import { readPlan, resolveSlug } from "../state/store.js";
+
+interface StatusContext {
+  model?: { provider: string; id: string };
+  thinkingLevel?: string;
+  modelRegistry?: {
+    getAvailable?: () => Array<{ provider: string; id: string }>;
+  };
+  scopedModels?: Array<{ model: { provider: string; id: string } }>;
+}
+
+function toModelRef(model: { provider: string; id: string }): ModelRef {
+  return { provider: model.provider, id: model.id, label: `${model.provider}/${model.id}` };
+}
+
+function availableModels(ctx: StatusContext | undefined): ModelRef[] {
+  if (!ctx) return [];
+  const scoped = ctx.scopedModels?.map((entry) => toModelRef(entry.model)) ?? [];
+  if (scoped.length > 0) return scoped;
+  return ctx.modelRegistry?.getAvailable?.().map(toModelRef) ?? [];
+}
 
 export function registerStatusTool(
   pi: ForgeExtensionApi,
@@ -13,26 +35,78 @@ export function registerStatusTool(
 ): void {
   pi.registerTool({
     name: "forge_status",
-    description: "Report Forge runtime status, active agents and current approval state.",
+    description:
+      "Report Forge runtime status: active runs, effective agent models/thinking, approval and configuration.",
     parameters: Type.Object({}),
-    execute: async () => {
-      const registry = loadRegistry({ root: options.root, includePiAgents: true });
-      const stateDir = join(options.root, ".forge", "forge-pi");
-      const approvalPath = join(stateDir, "approval.json");
-      const approval = existsSync(approvalPath)
-        ? (JSON.parse(readFileSync(approvalPath, "utf8")) as unknown)
-        : null;
+    execute: async (...args: unknown[]) => {
+      const ctx = args[4] as StatusContext | undefined;
+      const slug = resolveSlug(options.root);
+      const registry = loadRegistry({
+        root: options.root,
+        includePiAgents: true,
+        extraDirs: options.config.agentsDirs,
+      });
+      const available = availableModels(ctx);
+      const parent = {
+        model: ctx?.model ? toModelRef(ctx.model) : undefined,
+        thinkingLevel: ctx?.thinkingLevel as ThinkingLevel | undefined,
+      };
+
+      const agents = registry.agents.map((agent) => {
+        let effective: {
+          model?: string;
+          thinking?: string;
+          sources?: { model: string; thinking: string };
+          error?: string;
+        };
+        try {
+          const selection = resolveSelection({
+            agent,
+            config: options.config,
+            parent,
+            available,
+          });
+          effective = {
+            model: selection.model?.label,
+            thinking: selection.thinking,
+            sources: selection.sources,
+          };
+        } catch (error) {
+          effective = { error: (error as Error).message };
+        }
+        return {
+          name: agent.name,
+          role: agent.role,
+          scope: agent.scope,
+          model: agent.model,
+          thinking: agent.thinking,
+          effective,
+        };
+      });
 
       return {
         active: isForgeActive(),
         root: options.root,
-        agents: registry.agents.length,
-        agentNames: registry.agents.map((agent) => agent.name),
-        approval,
+        slug,
+        agents: agents.length,
+        agentNames: agents.map((agent) => agent.name),
+        agentsDetail: agents,
+        approval: readApproval(options.root, slug),
+        plan: readPlan(options.root, slug) ? { slug, exists: true } : null,
+        models: {
+          parent: parent.model?.label ?? null,
+          thinking: parent.thinkingLevel ?? null,
+          available: available.map((model) => model.label),
+        },
+        runs: reconcileRuns(options.root, slug).slice(0, 25),
         config: {
           maxConcurrency: options.config.maxConcurrency,
           rpcCommand: options.config.rpcCommand,
           autoActivate: options.config.autoActivate,
+          defaultModel: options.config.defaultModel ?? null,
+          defaultThinking: options.config.defaultThinking ?? null,
+          agents: options.config.agents,
+          effortProfiles: options.config.effortProfiles,
         },
       };
     },

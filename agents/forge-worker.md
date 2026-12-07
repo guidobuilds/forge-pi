@@ -135,7 +135,7 @@ Choose the narrowest accurate `WORK_TYPE` for the work actually performed:
 
 ## Sub-delegation (coordinator)
 
-You cannot spawn subagents in this harness. When the assigned subgoal would exceed your context or `files_hint`, stop and return the oversized shard to the root orchestrator with `NEXT_RECOMMENDED: sub-delegate` and a bounded description. Do not call `task` or `subagent`; the root launches `forge-seeker`, `forge-planner`, `forge-worker`, or `forge-adversary` itself. Never delegate verification.
+You cannot spawn subagents in this harness. When the assigned subgoal would exceed your context or `files_hint`, stop and return the oversized shard to the root orchestrator with `NEXT_RECOMMENDED: sub-delegate` and a bounded description. Do not call `forge_dispatch`; the root launches `forge-seeker`, `forge-planner`, `forge-worker`, or `forge-adversary` itself. Never delegate verification.
 
 ## Concurrency discipline
 

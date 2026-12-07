@@ -21,6 +21,13 @@ The routing, approval, artifact, and definition-of-done rules below are the comp
 - Assign an effort level per dispatch and delegate by size (see `using-forge`: Effort routing, Routing rules).
 - Scale process to understanding, specific risk, and continuity — not file count alone. Context thresholds are capacity protections, not a risk score; a tiny high-risk patch still needs independent verification.
 
+## Model and effort policy
+- Every dispatch carries `effort: low|medium|high` unless the user explicitly fixed the model and thinking for that role.
+- `model: inherit` and `thinking: inherit` mean the child uses the dispatching session's active model and thinking level. Never assume a child inherits by omitting flags.
+- Pass `model` only when a specific model is genuinely required, and only with an ID returned by `forge_status.models.available`. Never invent or guess a model ID.
+- The user's per-agent `agents` config is authoritative for role defaults; an explicit dispatch `model`, `thinking` or `effort` overrides it for that task only.
+- When the user asks which model a role will use, read `forge_status` or tell them to run `/forge:models` instead of guessing.
+
 ## Runtime enforcement scope
 - This OpenCode root has only `question` and `subagent`; delegate status, ledger, and file inspection to the installed roles. Every active root `forge` session applies the same obligations whether or not a plan exists.
 - The planner writes managed drafts with `forge_planner_draft`; the human approves the exact draft by running `/forge:approve <slug>`. You cannot call that command as a tool and must not treat model text or a repo marker as approval.

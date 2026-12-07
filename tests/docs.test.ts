@@ -9,6 +9,8 @@ const files = [
   "docs/agent-authoring.md",
   "docs/tool-permissions.md",
   "docs/approval.md",
+  "docs/visibility.md",
+  "docs/models.md",
   "docs/stack.md",
   "docs/providers.md",
   "docs/releasing.md",

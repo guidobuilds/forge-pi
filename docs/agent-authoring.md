@@ -21,7 +21,7 @@ role: custom
 tools: [read, grep, glob]
 excludeTools: [write, edit, bash]
 model: inherit
-thinking: high
+thinking: inherit
 canDelegate: false
 outputContract: forge-worker-contract
 extends: forge-adversary
@@ -29,3 +29,19 @@ extends: forge-adversary
 ```
 
 The body is the system prompt. Use `extends` to inherit and override a built-in or another agent. Custom agents default to `canDelegate: false`.
+
+## Model and effort
+
+`model: inherit` and `thinking: inherit` follow the dispatching session's active model and thinking level. Use `provider/modelId` or a bare model ID to pin a value.
+
+A user can override any agent without editing its file:
+
+```json
+{
+  "agents": {
+    "my-reviewer": { "model": "anthropic/claude-sonnet-4-5", "thinking": "high" }
+  }
+}
+```
+
+The orchestrator can also pass `effort`, `model`, or `thinking` per dispatch. See [models.md](models.md) for the full precedence.

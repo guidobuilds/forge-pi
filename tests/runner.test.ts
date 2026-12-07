@@ -51,3 +51,30 @@ test("dispose stops the child", async (t) => {
   rpc.dispose();
   await assert.rejects(pending, /exited|stalled/);
 });
+
+test("waits for agent_settled instead of settling on agent_end", async (t) => {
+  const rpc = client("agent_end_first");
+  t.after(() => rpc.dispose());
+  assert.equal(await rpc.prompt("hi"), "first second");
+});
+
+test("rejects a prompt response with success:false", async (t) => {
+  const rpc = client("error_response");
+  t.after(() => rpc.dispose());
+  await assert.rejects(rpc.prompt("hi"), /Unknown model/);
+});
+
+test("captures usage and model from the final assistant message", async (t) => {
+  const rpc = client("events");
+  t.after(() => rpc.dispose());
+  assert.equal(await rpc.prompt("hi"), "event done");
+  assert.deepEqual(rpc.getUsage(), {
+    input: 100,
+    output: 20,
+    cacheRead: 5,
+    cacheWrite: 2,
+    total: 127,
+    cost: 0.0123,
+  });
+  assert.equal(rpc.getModel(), "anthropic/claude-sonnet-4-5");
+});

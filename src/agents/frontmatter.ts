@@ -33,7 +33,7 @@ export function parseAgentFile(filePath: string, scope: AgentScope): AgentDefini
     tools: toStringArray(data.tools),
     excludeTools: toStringArray(data.excludeTools),
     model: String(data.model ?? "inherit"),
-    thinking: String(data.thinking ?? "medium"),
+    thinking: String(data.thinking ?? "inherit"),
     canDelegate: Boolean(data.canDelegate ?? false),
     outputContract: String(data.outputContract ?? "forge-worker-contract"),
     instructions: match[2].trim(),

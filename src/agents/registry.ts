@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { DEFAULT_BUILTIN_AGENTS_DIR } from "./builtins.js";
 import { parseAgentFile } from "./frontmatter.js";
@@ -17,6 +17,7 @@ export interface RegistryOptions {
   userDir?: string;
   projectDir?: string;
   piDir?: string;
+  extraDirs?: string[];
   includePiAgents?: boolean;
 }
 
@@ -70,10 +71,15 @@ export function loadRegistry(options: RegistryOptions): AgentRegistry {
     ["pi", piDir],
     ["user", userDir],
     ["project", projectDir],
+    ...(options.extraDirs ?? []).map((dir): [AgentScope, string] => ["project", dir]),
   ];
 
+  const seenDirs = new Set<string>();
   for (const [scope, dir] of sources) {
     if (scope === "pi" && !includePiAgents) continue;
+    const normalized = resolve(dir);
+    if (seenDirs.has(normalized)) continue;
+    seenDirs.add(normalized);
     const seen = seenByScope.get(scope) ?? new Set<string>();
     seenByScope.set(scope, seen);
 

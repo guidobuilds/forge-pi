@@ -9,6 +9,8 @@ import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerDispatchTool } from "./tools/dispatch.js";
 import { registerDoctorTool } from "./tools/doctor.js";
 import { registerListAgentsTool } from "./tools/list-agents.js";
+import { registerModelsCommand } from "./commands/models.js";
+import { registerRunsCommand } from "./commands/runs.js";
 import { registerStatusTool } from "./tools/status.js";
 import { registerUseTool } from "./tools/use.js";
 
@@ -23,21 +25,55 @@ export interface ForgeExtensionApi {
   on(event: string, handler: (event: unknown, ctx: ForgeCommandContext) => Promise<unknown> | unknown): void;
   registerTool(tool: {
     name: string;
+    label?: string;
     description?: string;
+    promptSnippet?: string;
+    promptGuidelines?: string[];
     parameters?: unknown;
-    execute: (...args: unknown[]) => Promise<unknown> | unknown;
+    execute: (
+      toolCallId: string,
+      params: unknown,
+      signal?: AbortSignal,
+      onUpdate?: (partial: unknown) => void,
+      ctx?: unknown,
+    ) => Promise<unknown> | unknown;
+    renderCall?: (args: any, theme?: any, context?: any) => unknown;
+    renderResult?: (result: any, options: any, theme?: any, context?: any) => unknown;
+    executionMode?: "sequential" | "parallel";
   }): void;
   setActiveTools?(tools: string[]): void;
   sendMessage?(message: unknown): void;
+  appendUsage?(record: {
+    kind: string;
+    provider?: string;
+    model?: string;
+    usage: {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      totalTokens: number;
+      cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+    };
+    note?: string;
+  }): void;
 }
 
 export interface ForgeCommandContext {
   ui?: {
     notify?: (message: string) => void;
-    setStatus?: (key: string, value: string) => void;
+    setStatus?: (key: string, value: string | undefined) => void;
+    setWidget?: (key: string, lines: string[] | undefined) => void;
     select?: (title: string, options: string[]) => Promise<string | undefined>;
     input?: (title: string, placeholder?: string) => Promise<string | undefined>;
   };
+  model?: { provider: string; id: string };
+  thinkingLevel?: string;
+  modelRegistry?: {
+    getAvailable?: () => Array<{ provider: string; id: string }>;
+  };
+  scopedModels?: Array<{ model: { provider: string; id: string } }>;
+  hasUI?: boolean;
   [key: string]: unknown;
 }
 
@@ -54,6 +90,8 @@ export default function forgeExtension(pi: ForgeExtensionApi): void {
   registerOrchestratorPrompt(pi, DEFAULT_BUILTIN_AGENTS_DIR);
   registerListAgentsTool(pi, root);
   registerAgentsCommand(pi, root);
+  registerRunsCommand(pi, root);
+  registerModelsCommand(pi, root, config);
   registerDispatchTool(pi, { root, config });
   registerDoctorTool(pi, root);
   registerDoctorCommand(pi, root);

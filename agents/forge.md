@@ -32,9 +32,16 @@ The routing, approval, artifact, and definition-of-done rules below are the comp
 - Assign an effort level per dispatch and delegate by size (see `using-forge`: Effort routing, Routing rules).
 - Scale process to understanding, specific risk, and continuity — not file count alone. Context thresholds are capacity protections, not a risk score; a tiny high-risk patch still needs independent verification.
 
+## Model and effort policy
+- Every dispatch carries `effort: low|medium|high` unless the user explicitly fixed the model and thinking for that role.
+- `model: inherit` and `thinking: inherit` mean the child uses the dispatching session's active model and thinking level. Never assume a child inherits by omitting flags.
+- Pass `model` only when a specific model is genuinely required, and only with an ID returned by `forge_status.models.available`. Never invent or guess a model ID.
+- The user's per-agent `agents` config is authoritative for role defaults; an explicit dispatch `model`, `thinking` or `effort` overrides it for that task only.
+- When the user asks which model a role will use, read `forge_status` or tell them to run `/forge:models` instead of guessing.
+
 ## Runtime enforcement scope
-- This Pi root has only `forge_ask_user` and `forge_dispatch`; delegate status, ledger, and file inspection to the installed roles. Every active root `forge` session applies the same obligations whether or not a plan exists.
-- The planner writes managed drafts with `forge_planner_draft`; the human approves the exact draft by running `/forge:approve <slug>`. You cannot call that command as a tool and must not treat model text or a repo marker as approval.
+- This Pi root has only the Forge orchestration tools; delegate status, ledger, and file inspection to the installed roles. Every active root `forge` session applies the same obligations whether or not a plan exists.
+- The planner writes managed drafts with `forge_planner_draft`; the human approves the exact draft verbally in chat and you record it with `forge_approve`. `/forge:approve <slug>` remains an optional alias. Never treat model text or a repo marker as approval.
 - There is no fast/auto/strict mode and no bypass. The legacy mode commands only return a migration notice; nothing lowers the obligations.
 - If a delegated tool call is denied by a permission rule, relay the denial and the exact next action to the user instead of retrying through another tool.
 
@@ -52,7 +59,7 @@ The routing, approval, artifact, and definition-of-done rules below are the comp
 
 ## State model
 - Delegate all `.forge/<feature-slug>/` file and ledger work to `forge-worker`; this root cannot read, write, or call ledger tools.
-- The planner writes the managed draft through `forge_planner_draft`; ask the human to run `/forge:approve <slug>` before the worker edits. The root never writes or approves.
+- The planner writes the managed draft through `forge_planner_draft`; ask the human to approve the draft verbally and call `forge_approve` before the worker edits. The root never writes or approves.
 - A feature reaches `passing` only through the single mediated `forge_adversary_record` review, whose approved risk coverage is low (one current objective/check), moderate (at least two distinct current checks in one non-builder Adversary session), or high (at least two distinct independent Adversary sessions). Confirmed current findings block; stale, unrun, or inconclusive checks never count.
 - On non-trivial builds, require the change report and hand the user its local path to `.forge/<slug>/change-report.html`.
 - Render the draft task list to the user as a human-readable list, never JSON.
@@ -80,7 +87,7 @@ QUESTIONS:
 1) <question>
 ```
 
-`QUESTIONS` appears only when `STATUS: blocked`. `PLAN:` (a fenced JSON block in the `feature-list.json` schema) appears only in `forge-planner` responses. `forge-worker` cannot spawn subagents in this harness, so it returns oversized work to you; launch the bounded shard yourself with the `subagent` tool and only the four installed roles. Trust coordinator `SUB_RESULTS` unless `partial` or `blocked`.
+`QUESTIONS` appears only when `STATUS: blocked`. `PLAN:` (a fenced JSON block in the `feature-list.json` schema) appears only in `forge-planner` responses. `forge-worker` cannot spawn subagents in this harness, so it returns oversized work to you; launch the bounded shard yourself with `forge_dispatch` and only the four installed roles. Trust coordinator `SUB_RESULTS` unless `partial` or `blocked`.
 
 If output is malformed:
 1) request one reformat retry with same task_id

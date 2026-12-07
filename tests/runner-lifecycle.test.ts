@@ -35,6 +35,41 @@ test("builds a child argv with per-agent tool control", () => {
   ]);
 });
 
+test("builds a child argv with a resolved model, thinking level and name", () => {
+  const args = buildChildArgs({
+    agent: {
+      name: "forge-worker",
+      instructions: "build",
+      tools: ["read"],
+      excludeTools: [],
+      model: "inherit",
+      thinking: "inherit",
+    },
+    sessionDir: "/tmp/session",
+    selection: { provider: "anthropic", id: "claude-sonnet-4-5", thinking: "high" },
+    name: "forge-forge-worker-abc",
+  });
+
+  assert.deepEqual(args, [
+    "--mode",
+    "rpc",
+    "--session-dir",
+    "/tmp/session",
+    "--name",
+    "forge-forge-worker-abc",
+    "--tools",
+    "read",
+    "--provider",
+    "anthropic",
+    "--model",
+    "claude-sonnet-4-5",
+    "--thinking",
+    "high",
+    "--append-system-prompt",
+    "build",
+  ]);
+});
+
 test("timeout math distinguishes stall and total timeout", () => {
   const state = createTimeoutState(1000);
   const config = { stallTimeoutMs: 50, totalTimeoutMs: 500 };

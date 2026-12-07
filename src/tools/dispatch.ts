@@ -1,11 +1,24 @@
+import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import { loadRegistry } from "../agents/registry.js";
 import type { AgentDefinition } from "../agents/schema.js";
-import type { ForgeConfig } from "../config.js";
+import type { ForgeConfig, ThinkingLevel } from "../config.js";
 import type { ForgeExtensionApi } from "../extension.js";
-import { RpcClient } from "../runner/rpc-client.js";
+import { resolveSelection, type ModelRef } from "../models/resolve.js";
+import { RpcClient, type RpcEvent, type RpcUsage } from "../runner/rpc-client.js";
 import { buildChildArgs, createSessionDir, DEFAULT_EXTENSION_PATH } from "../runner/spawn.js";
+import {
+  applyRunEvent,
+  createRun,
+  finishRun,
+  formatRunLine,
+  isActiveRun,
+  type RunRecord,
+  type RunStatus,
+  type RunUsage,
+  writeRun,
+} from "../state/runs.js";
 import { resolveSlug } from "../state/store.js";
 
 export interface DispatchResult {
@@ -13,6 +26,14 @@ export interface DispatchResult {
   status: "success" | "error";
   text?: string;
   error?: string;
+  model?: string;
+  thinking?: string;
+  usage?: RpcUsage;
+}
+
+export interface DispatchDetails {
+  runs: RunRecord[];
+  results: DispatchResult[];
 }
 
 export interface DispatchAgentOptions {
@@ -28,9 +49,104 @@ export interface DispatchAgentOptions {
   sessionRoot?: string;
   totalTimeoutMs: number;
   stallTimeoutMs: number;
+  selection?: {
+    provider?: string;
+    id?: string;
+    thinking?: ThinkingLevel;
+  };
+  name?: string;
+  signal?: AbortSignal;
+  onSpawn?: (pid: number | undefined, sessionDir: string) => void;
+  onEvent?: (event: Record<string, unknown>) => void;
+}
+
+interface TaskInput {
+  agent: string;
+  prompt: string;
+  model?: string;
+  thinking?: string;
+  effort?: string;
+}
+
+export interface DispatchInput {
+  agent?: string;
+  prompt?: string;
+  parallel?: TaskInput[];
+  model?: string;
+  thinking?: string;
+  effort?: string;
+}
+
+interface DispatchContext {
+  model?: { provider: string; id: string };
+  thinkingLevel?: string;
+  modelRegistry?: {
+    getAvailable?: () => Array<{ provider: string; id: string }>;
+  };
+  scopedModels?: Array<{ model: { provider: string; id: string } }>;
+  ui?: {
+    setStatus?: (key: string, value: string | undefined) => void;
+    setWidget?: (key: string, lines: string[] | undefined) => void;
+  };
+}
+
+type ToolUpdate = (partial: { content: Array<{ type: "text"; text: string }>; details: DispatchDetails }) => void;
+
+function toModelRef(model: { provider: string; id: string }): ModelRef {
+  return { provider: model.provider, id: model.id, label: `${model.provider}/${model.id}` };
+}
+
+function availableModels(ctx: DispatchContext | undefined): ModelRef[] {
+  if (!ctx) return [];
+  const scoped = ctx.scopedModels?.map((entry) => toModelRef(entry.model)) ?? [];
+  if (scoped.length > 0) return scoped;
+  return ctx.modelRegistry?.getAvailable?.().map(toModelRef) ?? [];
+}
+
+function parentSelection(ctx: DispatchContext | undefined): {
+  model?: ModelRef;
+  thinkingLevel?: ThinkingLevel;
+} {
+  if (!ctx) return {};
+  return {
+    model: ctx.model ? toModelRef(ctx.model) : undefined,
+    thinkingLevel: ctx.thinkingLevel as ThinkingLevel | undefined,
+  };
+}
+
+function normalizeTasks(input: DispatchInput): TaskInput[] {
+  if (input.parallel && input.parallel.length > 0) return input.parallel;
+  if (input.agent && input.prompt) return [{ agent: input.agent, prompt: input.prompt }];
+  throw new Error("Provide either agent+prompt or a non-empty parallel array.");
+}
+
+function usageSummary(usage: RpcUsage | undefined): RunUsage | undefined {
+  if (!usage) return undefined;
+  return {
+    input: usage.input,
+    output: usage.output,
+    cacheRead: usage.cacheRead,
+    cacheWrite: usage.cacheWrite,
+    total: usage.total,
+    cost: usage.cost,
+  };
+}
+
+function statusFromResult(result: DispatchResult, aborted: boolean): RunStatus {
+  if (aborted) return "aborted";
+  if (result.status === "success") return "completed";
+  const error = result.error ?? "";
+  if (/stalled/i.test(error)) return "stalled";
+  if (/timed out/i.test(error)) return "timeout";
+  if (/aborted|SIGTERM|SIGKILL/i.test(error)) return "aborted";
+  return "failed";
 }
 
 export async function dispatchAgent(options: DispatchAgentOptions): Promise<DispatchResult> {
+  if (options.signal?.aborted) {
+    return { agent: options.agent.name, status: "error", error: "The dispatch was aborted before it started" };
+  }
+
   const sessionDir = createSessionDir(options.agent.name, options.sessionRoot ?? options.cwd);
   const args = [
     ...(options.argsPrefix ?? []),
@@ -46,8 +162,14 @@ export async function dispatchAgent(options: DispatchAgentOptions): Promise<Disp
       sessionDir,
       noMcp: options.noMcp,
       extensionPath: options.extensionPath ?? DEFAULT_EXTENSION_PATH,
+      selection: options.selection,
+      name: options.name,
     }),
   ];
+
+  if (options.signal?.aborted) {
+    return { agent: options.agent.name, status: "error", error: "The dispatch was aborted before it started" };
+  }
 
   const rpc = new RpcClient({
     command: options.command,
@@ -65,12 +187,49 @@ export async function dispatchAgent(options: DispatchAgentOptions): Promise<Disp
     stallTimeoutMs: options.stallTimeoutMs,
   });
 
+  options.onSpawn?.(rpc.pid, sessionDir);
+  if (options.onEvent) {
+    rpc.on("event", (event: RpcEvent) => options.onEvent?.(event as Record<string, unknown>));
+  }
+
+  const onAbort = () => {
+    rpc.abortAndWait();
+  };
+  options.signal?.addEventListener("abort", onAbort, { once: true });
+
   try {
     const text = await rpc.prompt(options.prompt);
-    return { agent: options.agent.name, status: "success", text };
+    if (options.signal?.aborted || rpc.getStopReason() === "aborted") {
+      return {
+        agent: options.agent.name,
+        status: "error",
+        text,
+        error: "The dispatch was aborted",
+        model: rpc.getModel(),
+        thinking: options.selection?.thinking,
+        usage: rpc.getUsage(),
+      };
+    }
+    return {
+      agent: options.agent.name,
+      status: "success",
+      text,
+      model: rpc.getModel(),
+      thinking: options.selection?.thinking,
+      usage: rpc.getUsage(),
+    };
   } catch (error) {
-    return { agent: options.agent.name, status: "error", error: (error as Error).message };
+    const message = (error as Error).message;
+    return {
+      agent: options.agent.name,
+      status: "error",
+      error: options.signal?.aborted ? "The dispatch was aborted" : message,
+      model: rpc.getModel(),
+      thinking: options.selection?.thinking,
+      usage: rpc.getUsage(),
+    };
   } finally {
+    options.signal?.removeEventListener("abort", onAbort);
     rpc.dispose();
   }
 }
@@ -78,24 +237,39 @@ export async function dispatchAgent(options: DispatchAgentOptions): Promise<Disp
 export async function mapLimit<T, R>(
   items: T[],
   limit: number,
-  fn: (item: T) => Promise<R>,
+  fn: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
     while (next < items.length) {
       const index = next++;
-      results[index] = await fn(items[index]);
+      results[index] = await fn(items[index], index);
     }
   });
   await Promise.all(workers);
   return results;
 }
 
-interface DispatchInput {
-  agent: string;
-  prompt: string;
-  parallel?: Array<{ agent: string; prompt: string }>;
+const activeRuns = new Map<string, RunRecord>();
+
+function refreshUi(ctx: DispatchContext | undefined): void {
+  if (!ctx?.ui) return;
+  const active = [...activeRuns.values()].filter((run) => isActiveRun(run));
+  if (active.length === 0) {
+    ctx.ui.setStatus?.("forge", undefined);
+    ctx.ui.setWidget?.("forge-runs", undefined);
+    return;
+  }
+  ctx.ui.setStatus?.("forge", `forge · ${active.length} running`);
+  ctx.ui.setWidget?.(
+    "forge-runs",
+    active.map((run) => formatRunLine(run)),
+  );
+}
+
+function summary(runs: RunRecord[]): string {
+  return runs.map((run) => formatRunLine(run)).join("\n");
 }
 
 export function registerDispatchTool(
@@ -104,41 +278,227 @@ export function registerDispatchTool(
 ): void {
   pi.registerTool({
     name: "forge_dispatch",
+    label: "Forge dispatch",
     description:
-      "Dispatch a task to a Forge subagent (forge-worker, forge-planner, forge-seeker or forge-adversary). Use parallel only for independent work.",
+      "Dispatch a task to a Forge subagent (forge-worker, forge-planner, forge-seeker or forge-adversary). " +
+      "Pass effort low|medium|high to let the harness choose the configured profile, or model/thinking to override it. " +
+      "Use parallel only for independent work.",
+    promptSnippet: "Delegate work to a Forge subagent, optionally with an effort level or explicit model.",
+    promptGuidelines: [
+      "Use forge_dispatch for all Forge subagent work; do not do worker work inline.",
+      "Pass effort low|medium|high on each dispatch. Pass model only with an ID from forge_status.models.available, never invent one.",
+    ],
     parameters: Type.Object({
-      agent: Type.String(),
-      prompt: Type.String(),
+      agent: Type.Optional(Type.String()),
+      prompt: Type.Optional(Type.String()),
       parallel: Type.Optional(
         Type.Array(
           Type.Object({
             agent: Type.String(),
             prompt: Type.String(),
+            model: Type.Optional(Type.String()),
+            thinking: Type.Optional(Type.String()),
+            effort: Type.Optional(Type.String()),
           }),
         ),
       ),
+      model: Type.Optional(Type.String()),
+      thinking: Type.Optional(Type.String()),
+      effort: Type.Optional(Type.String()),
     }),
-    execute: async (_id, params) => {
-      const input = params as DispatchInput;
-      const registry = loadRegistry({ root: options.root, includePiAgents: true });
-      const tasks = input.parallel ?? [{ agent: input.agent, prompt: input.prompt }];
+    execute: async (...args: unknown[]) => {
+      const [_toolCallId, params, signal, onUpdate, rawContext] = args as [
+        string,
+        DispatchInput,
+        AbortSignal | undefined,
+        ToolUpdate | undefined,
+        DispatchContext | undefined,
+      ];
+      const input = params;
+      const ctx = rawContext;
+      const tasks = normalizeTasks(input);
+      if (tasks.length > options.config.maxSubagentSpawnsPerRun) {
+        throw new Error(
+          `Too many subagent spawns (${tasks.length}). Max per dispatch is ${options.config.maxSubagentSpawnsPerRun}.`,
+        );
+      }
+      const registry = loadRegistry({
+        root: options.root,
+        includePiAgents: true,
+        extraDirs: options.config.agentsDirs,
+      });
+      const slug = resolveSlug(options.root);
+      const available = availableModels(ctx);
+      const parent = parentSelection(ctx);
+      const runs: RunRecord[] = tasks.map((task) => createRun({ agent: task.agent, task: task.prompt }));
+      const results: DispatchResult[] = new Array(tasks.length);
+      for (const run of runs) activeRuns.set(run.runId, run);
 
-      return mapLimit(tasks, options.config.maxConcurrency, async (task) => {
+      let lastEmit = 0;
+      const lastPersist = new Map<string, number>();
+      const persist = (run: RunRecord, force = false) => {
+        const now = Date.now();
+        if (!force && now - (lastPersist.get(run.runId) ?? 0) < 2000) return;
+        lastPersist.set(run.runId, now);
+        writeRun(options.root, slug, run);
+      };
+      const emit = (force = false) => {
+        const now = Date.now();
+        if (!force && now - lastEmit < 150) return;
+        lastEmit = now;
+        onUpdate?.({
+          content: [{ type: "text", text: summary(runs) }],
+          details: { runs: runs.map((run) => ({ ...run })), results: [...results] },
+        });
+        refreshUi(ctx);
+      };
+
+      emit(true);
+
+      await mapLimit(tasks, options.config.maxConcurrency, async (task, index) => {
+        const run = runs[index];
         const agent = registry.byName.get(task.agent);
         if (!agent) {
-          return { agent: task.agent, status: "error", error: `Unknown agent "${task.agent}"` } satisfies DispatchResult;
+          run.status = "failed";
+          run.error = `Unknown agent "${task.agent}"`;
+          run.endedAt = new Date().toISOString();
+          persist(run, true);
+          results[index] = { agent: task.agent, status: "error", error: run.error };
+          activeRuns.delete(run.runId);
+          emit(true);
+          return results[index];
         }
-        return dispatchAgent({
+
+        let selection;
+        try {
+          selection = resolveSelection({
+            agent,
+            config: options.config,
+            dispatch: input,
+            task,
+            parent,
+            available,
+          });
+        } catch (error) {
+          run.status = "failed";
+          run.error = (error as Error).message;
+          run.endedAt = new Date().toISOString();
+          persist(run, true);
+          results[index] = { agent: task.agent, status: "error", error: run.error };
+          activeRuns.delete(run.runId);
+          emit(true);
+          return results[index];
+        }
+
+        run.model = selection.model?.label;
+        run.thinking = selection.thinking;
+        run.status = "running";
+        persist(run, true);
+        emit(true);
+
+        const result = await dispatchAgent({
           agent,
           prompt: task.prompt,
           cwd: options.root,
           command: options.config.rpcCommand,
           noMcp: false,
-          slug: resolveSlug(options.root),
+          slug,
           totalTimeoutMs: options.config.totalTimeoutMs,
           stallTimeoutMs: options.config.stallTimeoutMs,
+          selection: {
+            provider: selection.model?.provider,
+            id: selection.model?.id,
+            thinking: selection.thinking,
+          },
+          name: `forge-${agent.name}-${run.runId}`,
+          signal,
+          onSpawn: (pid, sessionDir) => {
+            run.pid = pid;
+            run.sessionDir = sessionDir;
+            persist(run, true);
+            emit(true);
+          },
+          onEvent: (event) => {
+            applyRunEvent(run, event);
+            persist(run);
+            emit();
+          },
         });
+
+        const status = statusFromResult(result, Boolean(signal?.aborted));
+        finishRun(options.root, slug, run, status, {
+          error: result.error,
+          usage: usageSummary(result.usage),
+        });
+        results[index] = result;
+        activeRuns.delete(run.runId);
+        emit(true);
+
+        if (result.usage && selection.model) {
+          pi.appendUsage?.({
+            kind: "subagent",
+            provider: selection.model.provider,
+            model: selection.model.id,
+            usage: {
+              input: result.usage.input,
+              output: result.usage.output,
+              cacheRead: result.usage.cacheRead,
+              cacheWrite: result.usage.cacheWrite,
+              totalTokens: result.usage.total,
+              cost: {
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                total: result.usage.cost,
+              },
+            },
+            note: agent.name,
+          });
+        }
+        return result;
       });
+
+      refreshUi(ctx);
+      return {
+        content: [{ type: "text", text: JSON.stringify(results) }],
+        details: { runs, results },
+      };
+    },
+    renderCall: (args: DispatchInput, theme?: { fg?: (color: string, text: string) => string }) => {
+      const tasks = args.parallel?.length ? args.parallel : [{ agent: args.agent ?? "…", prompt: args.prompt ?? "…" }];
+      const heading =
+        tasks.length > 1
+          ? `forge dispatch · parallel (${tasks.length})`
+          : `forge dispatch · ${tasks[0]?.agent ?? "…"}`;
+      const lines = [theme?.fg?.("accent", heading) ?? heading];
+      for (const task of tasks.slice(0, 4)) {
+        const prompt = task.prompt.replace(/\s+/g, " ").trim();
+        lines.push(`  ${task.agent}${task.effort ? ` [${task.effort}]` : ""}: ${prompt.slice(0, 70)}`);
+      }
+      if (tasks.length > 4) lines.push(`  … +${tasks.length - 4} more`);
+      return new Text(lines.join("\n"), 0, 0);
+    },
+    renderResult: (
+      result: { details?: DispatchDetails; content?: Array<{ type: string; text?: string }> },
+      renderOptions: { expanded?: boolean },
+      theme?: { fg?: (color: string, text: string) => string },
+    ) => {
+      const details = result.details;
+      if (!details || details.runs.length === 0) {
+        return new Text(result.content?.find((item) => item.type === "text")?.text ?? "(no output)", 0, 0);
+      }
+      const lines = details.runs.map((run) =>
+        formatRunLine(run, { expanded: Boolean(renderOptions.expanded) }),
+      );
+      if (renderOptions.expanded) {
+        const usage = details.runs.reduce(
+          (total, run) => total + (run.usage?.cost ?? 0),
+          0,
+        );
+        if (usage > 0) lines.push(`total cost: $${usage.toFixed(4)}`);
+      }
+      return new Text(lines.join("\n"), 0, 0);
     },
   });
 }

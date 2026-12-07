@@ -4,15 +4,22 @@ Forge orchestration for Pi: a router-only orchestrator, specialist subagents, ve
 
 ## Install
 
-```bash
-pi install npm:@guidubuilds/forge-pi
-```
-
-Or from a local checkout:
+Install Pi first:
 
 ```bash
-pi install ./path/to/forge-pi
+curl -fsSL https://pi.dev/install.sh | sh
 ```
+
+Then install Forge from a local checkout. The npm package is not published yet:
+
+```bash
+cd /path/to/forge-pi
+npm install
+npm run build
+pi install /path/to/forge-pi
+```
+
+Once published, `pi install npm:@guidubuilds/forge-pi` will also work.
 
 ## Quick start
 
@@ -20,6 +27,7 @@ pi install ./path/to/forge-pi
 2. Run `/forge` to activate the orchestrator.
 3. Ask for work. The orchestrator delegates to `forge-seeker`, `forge-planner`, `forge-worker` or `forge-adversary`.
 4. When the plan is presented, approve it **verbally** in chat. The orchestrator records that approval with `forge_approve`; `/forge:approve` is only an optional alias.
+5. Watch subagents inline, in the footer/widget, or with `/forge:runs`. Check effective models with `/forge:models`.
 
 ## Roles
 
@@ -43,6 +51,8 @@ Web + MCP + LSP are documented in [docs/stack.md](docs/stack.md). No memory plug
 - [Agent authoring](docs/agent-authoring.md)
 - [Tool permissions](docs/tool-permissions.md)
 - [Approval](docs/approval.md)
+- [Subagent visibility](docs/visibility.md)
+- [Models and effort](docs/models.md)
 - [Stack](docs/stack.md)
 - [Providers](docs/providers.md)
 - [Releasing](docs/releasing.md)
