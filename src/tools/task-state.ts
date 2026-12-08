@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 
 import { readPlan, writePlan } from "../state/store.js";
+import { toolResult } from "./result.js";
 import type { ForgeExtensionApi } from "../extension.js";
 
 const TASK_STATES = ["not_started", "active", "done", "blocked"] as const;
@@ -28,7 +29,10 @@ export function registerTaskStateTool(pi: ForgeExtensionApi, root: string = proc
       if (!task) throw new Error(`Unknown task "${input.taskId}"`);
       task.state = input.state;
       writePlan(root, input.slug, plan);
-      return { status: "updated", slug: input.slug, featureId: feature.id, taskId: task.id, state: task.state };
+      return toolResult(
+        { status: "updated", slug: input.slug, featureId: feature.id, taskId: task.id, state: task.state },
+        `Marked ${task.id} as ${task.state}.`,
+      );
     },
   });
 }

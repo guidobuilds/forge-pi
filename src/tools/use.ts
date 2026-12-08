@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 
 import { readDraft, readPlan, resolveSlug, setActiveSlug } from "../state/store.js";
+import { toolResult } from "./result.js";
 import type { ForgeExtensionApi } from "../extension.js";
 
 export function registerUseTool(pi: ForgeExtensionApi, root: string = process.cwd()): void {
@@ -14,7 +15,10 @@ export function registerUseTool(pi: ForgeExtensionApi, root: string = process.cw
         throw new Error(`No managed plan found for "${input.slug}"`);
       }
       setActiveSlug(root, input.slug);
-      return { status: "active", slug: input.slug, active: resolveSlug(root) };
+      return toolResult(
+        { status: "active", slug: input.slug, active: resolveSlug(root) },
+        `Active plan: ${resolveSlug(root)}.`,
+      );
     },
   });
 }

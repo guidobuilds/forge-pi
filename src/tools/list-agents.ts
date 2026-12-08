@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 
 import { loadRegistry } from "../agents/registry.js";
+import { toolResult } from "./result.js";
 import type { ForgeExtensionApi } from "../extension.js";
 
 export function registerListAgentsTool(pi: ForgeExtensionApi, root: string = process.cwd()): void {
@@ -10,7 +11,7 @@ export function registerListAgentsTool(pi: ForgeExtensionApi, root: string = pro
     parameters: Type.Object({}),
     execute: async () => {
       const registry = loadRegistry({ root, includePiAgents: true });
-      return registry.agents.map((agent) => ({
+      const agents = registry.agents.map((agent) => ({
         name: agent.name,
         role: agent.role,
         scope: agent.scope,
@@ -21,6 +22,10 @@ export function registerListAgentsTool(pi: ForgeExtensionApi, root: string = pro
         canDelegate: agent.canDelegate,
         filePath: agent.filePath,
       }));
+      return toolResult(
+        agents,
+        agents.map((agent) => `${agent.name} · ${agent.role} · ${agent.scope}`).join("\n"),
+      );
     },
   });
 }

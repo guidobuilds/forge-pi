@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { ORCHESTRATOR_SELECTION } from "../agents/defaults.js";
+
 export const AGENT_NAMES = [
   "forge",
   "forge-worker",
@@ -26,17 +28,38 @@ const ROLE_META: Record<AgentName, RoleMeta> = {
   forge: {
     description: "Forge orchestrator: routes work, asks the user, and never executes inline",
     role: "orchestrator",
-    tools: ["forge_dispatch", "forge_status", "forge_use", "forge_ask_user"],
+    tools: [
+      "forge_dispatch",
+      "forge_status",
+      "forge_use",
+      "forge_approve",
+      "forge_ask_user",
+      "forge_list_agents",
+      "forge_doctor",
+    ],
     excludeTools: ["read", "write", "edit", "bash", "grep", "glob", "webfetch", "websearch"],
-    model: "inherit",
-    thinking: "high",
+    model: ORCHESTRATOR_SELECTION.model,
+    thinking: ORCHESTRATOR_SELECTION.thinking,
     canDelegate: true,
     outputContract: "forge-orchestrator",
   },
   "forge-worker": {
     description: "Forge worker for inspect, design, plan, build, operate and verify work",
     role: "worker",
-    tools: ["read", "write", "edit", "bash", "grep", "glob", "webfetch", "websearch", "mcp__*"],
+    tools: [
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "grep",
+      "glob",
+      "webfetch",
+      "websearch",
+      "mcp__*",
+      "forge_task_state",
+      "forge_feature_state",
+      "forge_evidence",
+    ],
     excludeTools: [],
     model: "inherit",
     thinking: "medium",
@@ -46,7 +69,7 @@ const ROLE_META: Record<AgentName, RoleMeta> = {
   "forge-planner": {
     description: "Forge planner: produces the managed plan and feature list",
     role: "planner",
-    tools: ["read", "grep", "glob"],
+    tools: ["read", "grep", "glob", "forge_planner_draft"],
     excludeTools: ["write", "edit", "bash"],
     model: "inherit",
     thinking: "high",
@@ -66,7 +89,7 @@ const ROLE_META: Record<AgentName, RoleMeta> = {
   "forge-adversary": {
     description: "Forge adversary: independent verification and Definition-of-Done gate",
     role: "adversary",
-    tools: ["read", "grep", "glob", "bash"],
+    tools: ["read", "grep", "glob", "bash", "forge_adversary_record", "forge_evidence"],
     excludeTools: ["write", "edit"],
     model: "inherit",
     thinking: "high",

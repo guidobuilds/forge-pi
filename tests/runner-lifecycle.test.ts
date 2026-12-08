@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
+import { loadRegistry } from "../src/agents/registry.js";
 import { buildChildArgs } from "../src/runner/spawn.js";
 import { createTimeoutState, killCommand, stalled, timedOut, touch } from "../src/runner/lifecycle.js";
 
@@ -68,6 +72,30 @@ test("builds a child argv with a resolved model, thinking level and name", () =>
     "--append-system-prompt",
     "build",
   ]);
+});
+
+test("child argv exposes the mediated ledger tools from built-in frontmatter", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "forge-registry-"));
+  const registry = loadRegistry({
+    root: scratch,
+    userDir: join(scratch, "user"),
+    projectDir: join(scratch, "project"),
+  });
+
+  const planner = registry.byName.get("forge-planner");
+  assert.ok(planner, "built-in forge-planner is registered");
+  const plannerArgs = buildChildArgs({ agent: planner });
+  const plannerTools = plannerArgs[plannerArgs.indexOf("--tools") + 1].split(",");
+  assert.ok(plannerTools.includes("forge_planner_draft"),
+    `--tools must expose forge_planner_draft, got: ${plannerTools.join(",")}`);
+
+  const worker = registry.byName.get("forge-worker");
+  assert.ok(worker, "built-in forge-worker is registered");
+  const workerArgs = buildChildArgs({ agent: worker });
+  const workerTools = workerArgs[workerArgs.indexOf("--tools") + 1].split(",");
+  for (const tool of ["forge_task_state", "forge_feature_state", "forge_evidence"]) {
+    assert.ok(workerTools.includes(tool), `--tools must expose ${tool}, got: ${workerTools.join(",")}`);
+  }
 });
 
 test("timeout math distinguishes stall and total timeout", () => {

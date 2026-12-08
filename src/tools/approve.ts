@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import { writeApproval } from "../state/approval.js";
 import { readDraft, readPlan, resolveSlug } from "../state/store.js";
 import { validateManagedPlan } from "../policy/plan.js";
+import { toolResult } from "./result.js";
 import type { ForgeExtensionApi } from "../extension.js";
 
 export function registerApproveTool(pi: ForgeExtensionApi, root: string = process.cwd()): void {
@@ -24,7 +25,10 @@ export function registerApproveTool(pi: ForgeExtensionApi, root: string = proces
         approvedBy: "user-verbal",
         note: input.note ?? "User approved the plan verbally in chat.",
       });
-      return { status: "approved", ...approval };
+      return toolResult(
+        { status: "approved", ...approval },
+        `Approved ${slug} at ${approval.planHash.slice(0, 8)}.`,
+      );
     },
   });
 

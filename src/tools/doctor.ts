@@ -6,6 +6,7 @@ import { Type } from "typebox";
 
 import { loadRegistry } from "../agents/registry.js";
 import { resolveForgeAi } from "../evidence/bridge.js";
+import { toolResult } from "./result.js";
 import type { ForgeExtensionApi } from "../extension.js";
 
 export interface DoctorReport {
@@ -105,6 +106,9 @@ export function registerDoctorTool(pi: ForgeExtensionApi, root: string = process
     name: "forge_doctor",
     description: "Report Pi, forge-ai, MCP and recommended stack status without installing anything.",
     parameters: Type.Object({}),
-    execute: async () => probeDoctor(root),
+    execute: async () => {
+      const report = probeDoctor(root);
+      return toolResult(report, formatDoctor(report));
+    },
   });
 }

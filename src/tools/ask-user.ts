@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 
+import { toolResult } from "./result.js";
 import type { ForgeCommandContext, ForgeExtensionApi } from "../extension.js";
 
 export function registerAskUserTool(pi: ForgeExtensionApi): void {
@@ -14,12 +15,17 @@ export function registerAskUserTool(pi: ForgeExtensionApi): void {
       const input = params as { question: string; options?: string[] };
       const ui = (ctx as ForgeCommandContext | undefined)?.ui;
       if (input.options && input.options.length > 0 && ui?.select) {
-        return { answer: await ui.select(input.question, input.options) };
+        const answer = await ui.select(input.question, input.options);
+        return toolResult({ answer }, answer ?? "No answer selected.");
       }
       if (ui?.input) {
-        return { answer: await ui.input(input.question) };
+        const answer = await ui.input(input.question);
+        return toolResult({ answer }, answer ?? "No answer.");
       }
-      return { status: "blocked", reason: "No interactive UI is available for this question." };
+      return toolResult(
+        { status: "blocked", reason: "No interactive UI is available for this question." },
+        "No interactive UI is available for this question.",
+      );
     },
   });
 }

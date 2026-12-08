@@ -27,7 +27,7 @@ Once published, `pi install npm:@guidubuilds/forge-pi` will also work.
 2. Run `/forge` to activate the orchestrator.
 3. Ask for work. The orchestrator delegates to `forge-seeker`, `forge-planner`, `forge-worker` or `forge-adversary`.
 4. When the plan is presented, approve it **verbally** in chat. The orchestrator records that approval with `forge_approve`; `/forge:approve` is only an optional alias.
-5. Watch subagents inline, in the footer/widget, or with `/forge:runs`. Check effective models with `/forge:models`.
+5. Watch subagents inline, in the footer/widget, or with `/forge:runs`. Check effective models with `/forge:models`, and change the orchestrator's model/thinking live with `/forge:model`. While Forge is active the footer always carries a `forge` entry — bare `forge` when activated, `forge · <model>/<thinking>` once a selection is applied, and `forge · N running` during dispatches.
 
 ## Roles
 

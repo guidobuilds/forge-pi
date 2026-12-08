@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix interactive crash (`Cannot read properties of undefined (reading 'filter')`): every Forge tool now returns Pi's `{ content, details }` result shape, and tool output is no longer empty in the model context.
 - Live subagent visibility: streamed tool block, footer status and widget, `/forge:runs`, and durable `.forge/<slug>/runs` records.
 - Abort propagation, child usage accounting and stale-run reconciliation.
 - Real `inherit` for model and thinking, per-agent `agents` config, `effortProfiles`, and per-dispatch/task `model`, `thinking` and `effort` overrides.

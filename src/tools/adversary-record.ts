@@ -4,6 +4,7 @@ import { evaluateCoverage } from "../policy/coverage.js";
 import type { Risk } from "../policy/risk.js";
 import { readAdversaryRecords, writeAdversaryRecord } from "../state/records.js";
 import { readPlan, writePlan } from "../state/store.js";
+import { toolResult } from "./result.js";
 import type { ForgeExtensionApi } from "../extension.js";
 
 export function registerAdversaryRecordTool(pi: ForgeExtensionApi, root: string = process.cwd()): void {
@@ -66,7 +67,10 @@ export function registerAdversaryRecordTool(pi: ForgeExtensionApi, root: string 
         writePlan(root, input.slug, plan);
       }
 
-      return { status: "recorded", record, featureState: feature.state };
+      return toolResult(
+        { status: "recorded", record, featureState: feature.state },
+        `Recorded ${input.kind} for ${input.featureId}${input.outcome ? ` (${input.outcome})` : ""}. Feature state: ${feature.state}.`,
+      );
     },
   });
 }

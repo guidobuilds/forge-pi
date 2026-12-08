@@ -21,12 +21,17 @@ Forge shows what its subagents are doing from the parent Pi session, and records
 
 ## Footer and widget
 
-While a dispatch is active:
+While Forge is active the footer always carries a single `forge` entry, and its text follows the orchestrator's state:
 
-- the footer shows `forge · N running`;
-- a widget above the editor lists each active agent and its current tool.
+- `forge` right after activation, before a model choice has been applied;
+- `forge · <model>/<thinking>` once the orchestrator selection is applied (and after any later `/model`, Ctrl+P or `/forge:model` change, including thinking-only changes — the label follows the live selection);
+- `forge · N running` while dispatches are in flight;
+- back to `<model>/<thinking>` when the last run ends — even when a run fails or dispatch throws: the run count is settled on every exit path, so a failed run never leaves a phantom `N running` label or a stale widget row behind;
+- the entry is cleared on session shutdown.
 
-Both clear automatically when the last run finishes.
+A widget above the editor lists each active agent and its current tool while dispatches are active, and clears automatically when the last run finishes. Widget behaviour is unchanged: only the footer gained the always-present `forge` entry.
+
+The footer is TUI-first. In RPC sessions the status value is still emitted, but replacing footer/header text is a no-op. There is no deactivation command: `/forge:off` does not exist — the `forge` entry clears only when the session shuts down.
 
 ## `/forge:runs`
 

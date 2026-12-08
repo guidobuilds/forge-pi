@@ -25,10 +25,14 @@ test("verbal approval records the current plan hash", async () => {
 
   const tool = tools.find((item) => item.name === "forge_approve");
   assert.ok(tool);
-  const result = (await tool.execute("id", { note: "user said yes" })) as { status: string; planHash: string };
+  const result = (await tool.execute("id", { note: "user said yes" })) as {
+    content: Array<{ type: string; text: string }>;
+    details: { status: string; planHash: string };
+  };
 
-  assert.equal(result.status, "approved");
-  assert.equal(result.planHash, approvalPlanHash(plan));
+  assert.ok(Array.isArray(result.content));
+  assert.equal(result.details.status, "approved");
+  assert.equal(result.details.planHash, approvalPlanHash(plan));
   assert.equal(isApprovalCurrent(root, "demo", plan), true);
   assert.equal(resolveSlug(root), "demo");
 });

@@ -2,7 +2,7 @@
 name: forge-worker
 description: "Forge worker for inspect, design, plan, build, operate and verify work"
 role: "worker"
-tools: ["read", "write", "edit", "bash", "grep", "glob", "webfetch", "websearch", "mcp__*"]
+tools: ["read", "write", "edit", "bash", "grep", "glob", "webfetch", "websearch", "mcp__*", "forge_task_state", "forge_feature_state", "forge_evidence"]
 excludeTools: []
 model: "inherit"
 thinking: "medium"

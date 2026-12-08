@@ -2,7 +2,7 @@
 name: forge
 description: "Forge orchestrator: routes work, asks the user, and never executes inline"
 role: "orchestrator"
-tools: ["forge_dispatch", "forge_status", "forge_use", "forge_ask_user"]
+tools: ["forge_dispatch", "forge_status", "forge_use", "forge_approve", "forge_ask_user", "forge_list_agents", "forge_doctor"]
 excludeTools: ["read", "write", "edit", "bash", "grep", "glob", "webfetch", "websearch"]
 model: "inherit"
 thinking: "high"

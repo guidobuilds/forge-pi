@@ -2,7 +2,7 @@
 name: forge-adversary
 description: "Forge adversary: independent verification and Definition-of-Done gate"
 role: "adversary"
-tools: ["read", "grep", "glob", "bash"]
+tools: ["read", "grep", "glob", "bash", "forge_adversary_record", "forge_evidence"]
 excludeTools: ["write", "edit"]
 model: "inherit"
 thinking: "high"

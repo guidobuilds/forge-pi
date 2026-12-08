@@ -4,10 +4,11 @@ import { loadRegistry } from "../agents/registry.js";
 import type { ForgeConfig, ThinkingLevel } from "../config.js";
 import type { ForgeExtensionApi } from "../extension.js";
 import { resolveSelection, type ModelRef } from "../models/resolve.js";
-import { isForgeActive } from "../commands/activate.js";
 import { readApproval } from "../state/approval.js";
 import { reconcileRuns } from "../state/runs.js";
 import { readPlan, resolveSlug } from "../state/store.js";
+import { getOrchestratorSelection, isForgeActive } from "../state/forge-session.js";
+import { toolResult } from "./result.js";
 
 interface StatusContext {
   model?: { provider: string; id: string };
@@ -84,8 +85,16 @@ export function registerStatusTool(
         };
       });
 
-      return {
+      return toolResult({
         active: isForgeActive(),
+        orchestrator: (() => {
+          const applied = getOrchestratorSelection();
+          return {
+            active: isForgeActive(),
+            model: applied?.model ?? null,
+            thinking: applied?.thinking ?? null,
+          };
+        })(),
         root: options.root,
         slug,
         agents: agents.length,
@@ -108,7 +117,7 @@ export function registerStatusTool(
           agents: options.config.agents,
           effortProfiles: options.config.effortProfiles,
         },
-      };
+      });
     },
   });
 }

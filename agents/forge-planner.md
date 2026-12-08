@@ -2,7 +2,7 @@
 name: forge-planner
 description: "Forge planner: produces the managed plan and feature list"
 role: "planner"
-tools: ["read", "grep", "glob"]
+tools: ["read", "grep", "glob", "forge_planner_draft"]
 excludeTools: ["write", "edit", "bash"]
 model: "inherit"
 thinking: "high"

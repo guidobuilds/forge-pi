@@ -91,3 +91,24 @@ Explicit models are validated against the session's scoped models (or the full a
 shows the parent model/thinking and, for every agent, the effective model, thinking level, and the source of each value (`dispatch`, `effort:<name>`, `config`, `agent`, `parent`, `default`).
 
 `forge_status` returns the same information plus the available models and active runs.
+
+## Choosing the orchestrator model
+
+The orchestrator is an agent too. Its selection comes from `agents.forge` in config (or the `forge` agent frontmatter), and it is **applied to the root session at activation**: running `/forge` (or opening a session with `autoActivate: true`) resolves the same selection `/forge:models` shows for the `orchestrator` row and sets it on the live session with `pi.setModel` / `pi.setThinkingLevel`.
+
+```json
+{
+  "agents": {
+    "forge": { "model": "anthropic/claude-sonnet-4-5", "thinking": "high" }
+  }
+}
+```
+
+The default remains `model: "inherit"`, `thinking: "high"`: the root session keeps its parent model, with high thinking.
+
+- `/forge:model` (no args) prints the effective orchestrator model and thinking with their sources and the available models.
+- `/forge:model <provider/id> thinking=<level>` changes the **current session only** and prints the exact JSON snippet to persist by hand in `~/.forge/config.json` or `.forge/config.json`; the command itself never writes config files. Valid levels are `off|minimal|low|medium|high|xhigh|max|inherit`.
+- A later `/model`, Ctrl+P or thinking-level change by the user is respected: it overrides the applied selection, and the footer indicator follows the new model and thinking level. Thinking-level changes are picked up from the host's `thinking_level_select` event even though they do not fire `model_select`.
+- Failures are never silent. A model without provider credentials keeps the current model and reports it; a host that **rejects** `pi.setModel` (e.g. stale auth) is reported the same way with the cause and the kept model; a model that is not in the session's registry is not applied and says so; a thinking level the model cannot support is reported with the level actually used (read back after applying).
+
+Applying happens only at activation (and via `/forge:model`) — never on every turn, so mid-session `/model` choices are not overridden by background re-application.

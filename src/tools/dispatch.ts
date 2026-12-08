@@ -20,6 +20,7 @@ import {
   writeRun,
 } from "../state/runs.js";
 import { resolveSlug } from "../state/store.js";
+import { forgeStatusLabel, onSessionReset, setActiveRuns } from "../state/forge-session.js";
 
 export interface DispatchResult {
   agent: string;
@@ -252,16 +253,24 @@ export async function mapLimit<T, R>(
 }
 
 const activeRuns = new Map<string, RunRecord>();
+// The map is module-level, so it would survive resetForgeSession and
+// resurrect a phantom "N running" count after a session shutdown. Clear it
+// through the forge-session reset hook so both owners reset together.
+onSessionReset(() => {
+  activeRuns.clear();
+});
 
 function refreshUi(ctx: DispatchContext | undefined): void {
   if (!ctx?.ui) return;
   const active = [...activeRuns.values()].filter((run) => isActiveRun(run));
   if (active.length === 0) {
-    ctx.ui.setStatus?.("forge", undefined);
+    setActiveRuns(0);
+    ctx.ui.setStatus?.("forge", forgeStatusLabel());
     ctx.ui.setWidget?.("forge-runs", undefined);
     return;
   }
-  ctx.ui.setStatus?.("forge", `forge · ${active.length} running`);
+  setActiveRuns(active.length);
+  ctx.ui.setStatus?.("forge", forgeStatusLabel());
   ctx.ui.setWidget?.(
     "forge-runs",
     active.map((run) => formatRunLine(run)),
@@ -270,6 +279,15 @@ function refreshUi(ctx: DispatchContext | undefined): void {
 
 function summary(runs: RunRecord[]): string {
   return runs.map((run) => formatRunLine(run)).join("\n");
+}
+
+/**
+ * Number of runs currently tracked in the module-level map. A seam for the
+ * "single owner + shutdown resets everything" tests; it stays zero whenever no
+ * dispatch is in flight.
+ */
+export function activeRunCount(): number {
+  return activeRuns.size;
 }
 
 export function registerDispatchTool(
@@ -353,9 +371,10 @@ export function registerDispatchTool(
         refreshUi(ctx);
       };
 
-      emit(true);
+      try {
+        emit(true);
 
-      await mapLimit(tasks, options.config.maxConcurrency, async (task, index) => {
+        await mapLimit(tasks, options.config.maxConcurrency, async (task, index) => {
         const run = runs[index];
         const agent = registry.byName.get(task.agent);
         if (!agent) {
@@ -459,11 +478,18 @@ export function registerDispatchTool(
         return result;
       });
 
-      refreshUi(ctx);
-      return {
-        content: [{ type: "text", text: JSON.stringify(results) }],
-        details: { runs, results },
-      };
+        return {
+          content: [{ type: "text", text: JSON.stringify(results) }],
+          details: { runs, results },
+        };
+      } finally {
+        // Lifecycle is exception-safe: any throw (a failed run write, a
+        // throwing host onUpdate, an abort...) must not leave a phantom run
+        // count or a stale widget row behind. Drop every started run from the
+        // map and settle the footer exactly once, on every exit path.
+        for (const run of runs) activeRuns.delete(run.runId);
+        refreshUi(ctx);
+      }
     },
     renderCall: (args: DispatchInput, theme?: { fg?: (color: string, text: string) => string }) => {
       const tasks = args.parallel?.length ? args.parallel : [{ agent: args.agent ?? "…", prompt: args.prompt ?? "…" }];
@@ -479,10 +505,10 @@ export function registerDispatchTool(
       if (tasks.length > 4) lines.push(`  … +${tasks.length - 4} more`);
       return new Text(lines.join("\n"), 0, 0);
     },
-    renderResult: (
+      renderResult: (
       result: { details?: DispatchDetails; content?: Array<{ type: string; text?: string }> },
       renderOptions: { expanded?: boolean },
-      theme?: { fg?: (color: string, text: string) => string },
+      _theme?: { fg?: (color: string, text: string) => string },
     ) => {
       const details = result.details;
       if (!details || details.runs.length === 0) {

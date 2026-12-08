@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 
 import { checkEvidence, runEvidence } from "../evidence/bridge.js";
+import { toolResult } from "./result.js";
 import type { ForgeExtensionApi } from "../extension.js";
 
 export function registerEvidenceTool(pi: ForgeExtensionApi, root: string = process.cwd()): void {
@@ -33,7 +34,11 @@ export function registerEvidenceTool(pi: ForgeExtensionApi, root: string = proce
         argv: input.argv,
         requires: input.requires,
       };
-      return input.mode === "check" ? checkEvidence(options) : runEvidence(options);
+      const result = input.mode === "check" ? await checkEvidence(options) : await runEvidence(options);
+      return toolResult(
+        result,
+        `${result.checkId}: ${result.state}${result.receiptPath ? ` (${result.receiptPath})` : ""}${result.output.trim() ? `\n${result.output.trim()}` : ""}`,
+      );
     },
   });
 }

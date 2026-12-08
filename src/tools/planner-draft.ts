@@ -2,6 +2,7 @@ import { Type } from "typebox";
 
 import { planHash, validateManagedPlan } from "../policy/plan.js";
 import { draftPath, setActiveSlug, writeDraft, type ManagedPlan } from "../state/store.js";
+import { toolResult } from "./result.js";
 import type { ForgeExtensionApi } from "../extension.js";
 
 export function registerPlannerDraftTool(pi: ForgeExtensionApi, root: string = process.cwd()): void {
@@ -21,12 +22,15 @@ export function registerPlannerDraftTool(pi: ForgeExtensionApi, root: string = p
       }
       writeDraft(root, input.slug, plan);
       setActiveSlug(root, input.slug);
-      return {
-        status: "drafted",
-        slug: input.slug,
-        planHash: planHash(plan),
-        path: draftPath(root, input.slug),
-      };
+      return toolResult(
+        {
+          status: "drafted",
+          slug: input.slug,
+          planHash: planHash(plan),
+          path: draftPath(root, input.slug),
+        },
+        `Drafted ${input.slug} at ${planHash(plan).slice(0, 8)}.`,
+      );
     },
   });
 }
