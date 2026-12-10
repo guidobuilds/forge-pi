@@ -12,6 +12,7 @@ import {
   forgeStatusLabel,
   getOrchestratorSelection,
   markForgeActive,
+  onSessionReset,
   resetForgeSession,
   setOrchestratorSelection,
 } from "../src/state/forge-session.js";
@@ -338,4 +339,186 @@ test("session_shutdown clears the forge status, resets state and empties active 
     if (previousMode === undefined) delete process.env.FAKE_MODE;
     else process.env.FAKE_MODE = previousMode;
   }
+});
+
+test("the parent path registers the forge:last chip; the child path does not", async () => {
+  resetForgeSession();
+  const forge = captureForge(tempProject());
+  assert.ok(forge.handlers.has("message_end"), "parent path must register message_end");
+  assert.ok(forge.handlers.has("agent_end"), "parent path must register agent_end");
+
+  const writes: Array<{ key: string; value: string | undefined }> = [];
+  const ctx = {
+    ui: { setStatus: (key: string, value: string | undefined) => writes.push({ key, value }) },
+  };
+  const messageEnd = forge.handlers.get("message_end")![0];
+  const agentEnd = forge.handlers.get("agent_end")!.at(-1)!;
+
+  // A user turn sets the chip; an assistant message never touches it; the
+  // turn's end clears it. Only the forge:last key is ever written here.
+  await messageEnd({ message: { role: "user", content: "build the auth flow\nplease" } }, ctx);
+  await messageEnd({ message: { role: "assistant", content: "on it" } }, ctx);
+  await agentEnd({}, ctx);
+  assert.deepEqual(
+    writes.map((entry) => entry.key),
+    ["forge:last", "forge:last"],
+  );
+  assert.match(writes[0].value!, /^↩ build the auth flow$/);
+  assert.equal(writes[1].value, undefined);
+
+  // Session shutdown clears the chip through the reset seam.
+  await messageEnd({ message: { role: "user", content: "again" } }, ctx);
+  resetForgeSession();
+  assert.equal(writes.at(-1)!.key, "forge:last");
+  assert.equal(writes.at(-1)!.value, undefined);
+
+  // The child path (FORGE_PI_CHILD=1) registers no chip handlers.
+  const previous = process.env.FORGE_PI_CHILD;
+  process.env.FORGE_PI_CHILD = "1";
+  try {
+    const child = captureForge(tempProject());
+    assert.ok(!child.handlers.has("message_end"));
+    assert.ok(!child.handlers.has("agent_end"));
+  } finally {
+    if (previous === undefined) delete process.env.FORGE_PI_CHILD;
+    else process.env.FORGE_PI_CHILD = previous;
+  }
+  resetForgeSession();
+});
+
+// --- forge:last chip unit coverage (placed here while the plan's F3-T1 file
+// entry carries a `.js` typo; the dedicated tests/last-prompt.test.ts is gated) ---
+
+import { firstTextLine, LAST_PROMPT_KEY, registerLastPromptStatus } from "../src/ui/last-prompt.js";
+
+interface ChipHandler {
+  event: string;
+  fn: (event: unknown, ctx: unknown) => unknown;
+}
+
+function chipHarness(): {
+  handlers: ChipHandler[];
+  statuses: Array<{ key: string; value: string | undefined }>;
+  fire: (event: string, payload: unknown, ctx?: unknown) => void;
+  uiCtx: unknown;
+} {
+  const handlers: ChipHandler[] = [];
+  const statuses: Array<{ key: string; value: string | undefined }> = [];
+  const ui = {
+    setStatus: (key: string, value: string | undefined) => statuses.push({ key, value }),
+  };
+  const pi = {
+    on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) => handlers.push({ event, fn }),
+  };
+  registerLastPromptStatus(pi as never);
+  const fire = (event: string, payload: unknown, ctx?: unknown) => {
+    for (const handler of handlers) {
+      if (handler.event === event) handler.fn(payload, ctx);
+    }
+  };
+  return { handlers, statuses, fire, uiCtx: { ui } };
+}
+
+test("firstTextLine extracts the first text line of user content", () => {
+  assert.equal(firstTextLine("hello\nworld"), "hello");
+  assert.equal(firstTextLine([{ type: "text", text: "  hi there " }]), "hi there");
+  assert.equal(firstTextLine([{ type: "image", url: "x" }, { type: "text", text: "after" }]), "after");
+  assert.equal(firstTextLine([{ type: "image", url: "x" }]), undefined);
+});
+
+test("the chip: user message_end sets it clamped, other roles and missing ui are no-ops", () => {
+  resetForgeSession();
+  const h = chipHarness();
+  assert.deepEqual(
+    h.handlers.map((handler) => handler.event),
+    ["message_end", "agent_end"],
+  );
+
+  // User message sets the chip, clamped to 40 code points after the arrow.
+  h.fire("message_end", { message: { role: "user", content: "fix the auth bug\nplease" } }, h.uiCtx);
+  assert.equal(h.statuses.at(-1)!.key, "forge:last");
+  assert.match(h.statuses.at(-1)!.value!, /^↩ fix the auth bug$/);
+  assert.ok([...(h.statuses.at(-1)!.value as string)].length <= 41);
+
+  // Long line clamps with an ellipsis inside the budget.
+  h.fire("message_end", { message: { role: "user", content: "x".repeat(80) } }, h.uiCtx);
+  assert.ok(h.statuses.at(-1)!.value!.endsWith("…"));
+
+  // Assistant/tool/no-role messages never touch it.
+  const before = h.statuses.length;
+  h.fire("message_end", { message: { role: "assistant", content: "on it" } }, h.uiCtx);
+  h.fire("message_end", { message: { role: "tool", content: "out" } }, h.uiCtx);
+  h.fire("message_end", { message: { content: "no role" } }, h.uiCtx);
+  assert.equal(h.statuses.length, before);
+
+  // Non-text content is a no-op.
+  h.fire("message_end", { message: { role: "user", content: [{ type: "image", url: "x" }] } }, h.uiCtx);
+  assert.equal(h.statuses.length, before);
+
+  // A missing ui degrades to a no-op.
+  assert.doesNotThrow(() => {
+    h.fire("message_end", { message: { role: "user", content: "hi" } }, undefined);
+    h.fire("agent_end", {}, undefined);
+  });
+  assert.equal(h.statuses.length, before);
+
+  resetForgeSession();
+});
+
+test("the chip clears on agent_end and on session reset, and never writes the forge key", () => {
+  resetForgeSession();
+  const h = chipHarness();
+  h.fire("message_end", { message: { role: "user", content: "run tests" } }, h.uiCtx);
+  h.fire("agent_end", {}, h.uiCtx);
+  const keys = h.statuses.map((entry) => entry.key);
+  assert.ok(keys.length >= 2);
+  assert.ok(keys.every((key) => key === LAST_PROMPT_KEY));
+  assert.equal(h.statuses.at(-1)!.value, undefined);
+
+  // Lifecycle order: set once per user turn, survives assistant messages,
+  // cleared when the turn ends.
+  h.fire("message_end", { message: { role: "user", content: "again" } }, h.uiCtx);
+  assert.match(h.statuses.at(-1)!.value!, /again/);
+  h.fire("message_end", { message: { role: "assistant", content: "ok" } }, h.uiCtx);
+  assert.equal(h.statuses.length, keys.length + 1);
+  h.fire("agent_end", {}, h.uiCtx);
+  assert.equal(h.statuses.at(-1)!.value, undefined);
+
+  // Session shutdown clears through the onSessionReset seam.
+  h.fire("message_end", { message: { role: "user", content: "third" } }, h.uiCtx);
+  resetForgeSession();
+  assert.equal(h.statuses.at(-1)!.value, undefined);
+});
+
+test("a stale remembered ctx whose ui getter throws never blocks resetForgeSession (advisory A)", () => {
+  resetForgeSession();
+  const handlers: ChipHandler[] = [];
+  registerLastPromptStatus({
+    on: (event: string, fn: (e: unknown, c: unknown) => unknown) => handlers.push({ event, fn }),
+  } as never);
+
+  // A ctx invalidated by the host (reload / session replacement): touching
+  // `ui` throws, exactly like the real ExtensionRunner after invalidate().
+  // The chip captures the ctx while it is still alive, then the host turns
+  // the same object stale.
+  const stale: { ui: unknown } = { ui: { setStatus: () => undefined } };
+  const messageEnd = handlers.find((handler) => handler.event === "message_end");
+  assert.ok(messageEnd);
+  messageEnd.fn({ message: { role: "user", content: "run tests" } }, stale);
+  Object.defineProperty(stale, "ui", {
+    get(): never {
+      throw new Error("invalidated context");
+    },
+  });
+
+  // Later hooks must still run and resetForgeSession must not throw: the
+  // chip's clear degrades to a no-op instead of aborting the cleanup (which
+  // would leave the "forge" key set).
+  let laterHookRan = false;
+  onSessionReset(() => {
+    laterHookRan = true;
+  });
+  assert.doesNotThrow(() => resetForgeSession());
+  assert.equal(laterHookRan, true);
+  resetForgeSession();
 });

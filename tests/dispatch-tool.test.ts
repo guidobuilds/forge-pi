@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { defaultConfig } from "../src/config.js";
-import { listRuns } from "../src/state/runs.js";
+import { createRun, listRuns } from "../src/state/runs.js";
 import { registerDispatchTool } from "../src/tools/dispatch.js";
 import {
   forgeStatusLabel,
@@ -286,6 +286,170 @@ test("a throwing run keeps the lifecycle honest: no phantom count, footer restor
     assert.equal(widgets.at(-1), undefined);
   } finally {
     chmodSync(runsDir, 0o755);
+    resetForgeSession();
+    if (previousMode === undefined) delete process.env.FAKE_MODE;
+    else process.env.FAKE_MODE = previousMode;
+  }
+});
+
+test("the widget caps at 3 rows with a '+N more' marker and streaming stays a plain string[]", async () => {
+  const root = tempProject();
+  resetForgeSession();
+  markForgeActive();
+  const config = { ...defaultConfig(), rpcCommand: fakeCommand(root) };
+  const tools: Array<{
+    name: string;
+    execute: (...args: unknown[]) => Promise<unknown>;
+    renderCall?: (...args: unknown[]) => unknown;
+    renderResult?: (...args: unknown[]) => unknown;
+  }> = [];
+
+  registerDispatchTool(
+    {
+      registerTool: (tool: never) => tools.push(tool as never),
+    } as never,
+    { root, config },
+  );
+  const tool = tools.find((item) => item.name === "forge_dispatch");
+  assert.ok(tool);
+
+  const updates: Array<{ content: Array<{ type: string; text: string }> }> = [];
+  const widgets: Array<string[] | undefined> = [];
+  const statuses: Array<string | undefined> = [];
+
+  const previousMode = process.env.FAKE_MODE;
+  process.env.FAKE_MODE = "events";
+  try {
+    await tool.execute(
+      "tool-parallel",
+      {
+        parallel: Array.from({ length: 6 }, (_, i) => ({
+          agent: "forge-seeker",
+          prompt: `map surface ${i}`,
+        })),
+      },
+      undefined,
+      (partial: unknown) => updates.push(partial as { content: Array<{ type: string; text: string }> }),
+      {
+        modelRegistry: {
+          getAvailable: () => [{ provider: "anthropic", id: "claude-haiku-4-5" }],
+        },
+        ui: {
+          setStatus: (_key: string, value: string | undefined) => statuses.push(value),
+          setWidget: (_key: string, lines: string[] | undefined) => widgets.push(lines),
+        },
+      },
+    );
+
+    // Streaming path: plain string[] widget lines, no component, no ui needed.
+    assert.ok(widgets.length > 0);
+    for (const lines of widgets) {
+      if (lines === undefined) continue;
+      assert.ok(lines.length <= 4, `widget too tall: ${lines.length}`);
+      for (const line of lines) assert.equal(typeof line, "string");
+    }
+    // The 6-row in-flight widget is capped at 3 rows plus the marker.
+    assert.ok(
+      widgets.some((lines) => lines?.at(-1) === "  … +3 more"),
+      `expected a +3 more marker, got: ${JSON.stringify(widgets)}`,
+    );
+    // The streamed summary is now ONE aggregate line (collapsed = summary,
+    // widget = detail): no per-run rows, no `… +N more` marker.
+    const finalSummary = updates.at(-1)!.content[0].text;
+    assert.ok(!finalSummary.includes("\n"), finalSummary);
+    assert.match(finalSummary, /^\d+ runs? · /);
+    assert.ok(!finalSummary.includes("forge-seeker"), finalSummary);
+    // forgeStatusLabel() values are unchanged (no selection applied here, so
+    // the settled label is the bare "forge").
+    assert.ok(statuses.some((value) => value === "forge · 6 running"));
+    assert.equal(statuses.at(-1), "forge");
+
+const renderText = (component: unknown): string =>
+  (component as { render: (width: number) => readonly string[] })
+    .render(200)
+    .map((line) => line.trimEnd())
+    .join("\n");
+
+const renderCall = tool.renderCall as
+  | ((...args: unknown[]) => unknown)
+  | undefined;
+const renderResult = tool.renderResult as
+  | ((...args: unknown[]) => unknown)
+  | undefined;
+
+    // Collapsed renderCall: heading only for a single task.
+    const callCollapsed = renderText(
+      renderCall?.({ agent: "forge-seeker", prompt: "map auth" }),
+    );
+    assert.equal(callCollapsed, "forge dispatch · forge-seeker");
+    // Expanded renderCall (Ctrl+O): heading plus every task line.
+    const callExpanded = renderText(
+      renderCall?.(
+        {
+          parallel: [
+            { agent: "a", prompt: "one" },
+            { agent: "b", prompt: "two" },
+            { agent: "c", prompt: "three" },
+            { agent: "d", prompt: "four" },
+          ],
+        },
+        undefined,
+        { expanded: true },
+      ),
+    );
+    assert.match(callExpanded, /forge dispatch · parallel \(4\)/);
+    assert.ok(callExpanded.includes("four"));
+
+    // Collapsed renderCall for parallel: heading + up to 3 clamped task lines.
+    const callParallel = renderText(
+      renderCall?.({
+        parallel: [
+          { agent: "a", prompt: "one" },
+          { agent: "b", prompt: "two" },
+          { agent: "c", prompt: "three" },
+          { agent: "d", prompt: "four" },
+        ],
+      }),
+    );
+    assert.equal(callParallel.split("\n").length, 5); // heading + 3 lines + marker
+
+    const base = createRun({ agent: "forge-worker", task: "build" });
+    const done = {
+      ...base,
+      status: "completed" as const,
+      toolCalls: 2,
+      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, total: 2, cost: 0.02 },
+    };
+    // renderResult collapsed: ONE aggregate summary line — no per-run rows
+    // (the forge-runs widget carries the live per-run detail; collapsed rows
+    // printed every agent twice). The summary still carries the cost.
+    const resultCollapsed = renderText(
+      renderResult?.({ details: { runs: [done], results: [] }, content: [] }, { expanded: false }),
+    );
+    assert.match(resultCollapsed, /^1 run · 1 completed · \d+\.\ds · \$0\.02$/, resultCollapsed);
+    assert.ok(!resultCollapsed.includes("\n"), resultCollapsed);
+    assert.ok(!resultCollapsed.includes("✓ forge-worker"), resultCollapsed);
+    assert.ok(!resultCollapsed.includes("tools"), resultCollapsed);
+    assert.ok(!resultCollapsed.includes("total cost"));
+
+    // renderResult expanded: detail lines and total cost — and NO duplicate of
+    // the heading or the task prompts (renderCall already carries them; the
+    // old fallback re-printed them on every Ctrl+O flip).
+    const resultExpanded = renderText(
+      renderResult?.(
+        { details: { runs: [done], results: [] }, content: [] },
+        { expanded: true },
+        undefined,
+        { args: { agent: "forge-worker", prompt: "build auth" } },
+      ),
+    );
+    assert.match(resultExpanded, /task: build/);
+    assert.match(resultExpanded, /✓ forge-worker · 2 tools · \$0\.02/);
+    assert.ok(resultExpanded.includes("total cost: $0.0200"));
+    // Regression (FIX 1): no second heading, no task prompt in the result.
+    assert.ok(!resultExpanded.includes("forge dispatch ·"), resultExpanded);
+    assert.ok(!resultExpanded.includes("build auth"), resultExpanded);
+  } finally {
     resetForgeSession();
     if (previousMode === undefined) delete process.env.FAKE_MODE;
     else process.env.FAKE_MODE = previousMode;

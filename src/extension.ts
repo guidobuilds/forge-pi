@@ -15,6 +15,7 @@ import { registerRunsCommand } from "./commands/runs.js";
 import { registerStatusTool } from "./tools/status.js";
 import type { ForgeToolResult } from "./tools/result.js";
 import { registerUseTool } from "./tools/use.js";
+import { registerLastPromptStatus } from "./ui/last-prompt.js";
 import { resetForgeSession, forgeStatusLabel, setOrchestratorSelection, getOrchestratorSelection } from "./state/forge-session.js";
 import type { ThinkingLevel } from "./config.js";
 import { isForgeActive } from "./state/forge-session.js";
@@ -109,6 +110,9 @@ export default function forgeExtension(pi: ForgeExtensionApi): void {
   registerUseTool(pi, root);
   registerStatusTool(pi, { root, config });
   registerAskUserTool(pi);
+  // Transient "forge:last" chip: the last user prompt while a turn runs.
+  // Parent path only — the child session never writes footer entries.
+  registerLastPromptStatus(pi);
 
   pi.on("session_start", async (_event, ctx) => {
     if (config.autoActivate) await activateForge(pi, ctx, { root, config });

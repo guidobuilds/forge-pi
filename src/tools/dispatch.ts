@@ -12,7 +12,6 @@ import {
   applyRunEvent,
   createRun,
   finishRun,
-  formatRunLine,
   isActiveRun,
   type RunRecord,
   type RunStatus,
@@ -21,6 +20,8 @@ import {
 } from "../state/runs.js";
 import { resolveSlug } from "../state/store.js";
 import { forgeStatusLabel, onSessionReset, setActiveRuns } from "../state/forge-session.js";
+import { formatDispatchHeading, formatDispatchTasks } from "../ui/dispatch-block.js";
+import { formatRunRows, formatRunSummary } from "../ui/run-row.js";
 
 export interface DispatchResult {
   agent: string;
@@ -271,14 +272,14 @@ function refreshUi(ctx: DispatchContext | undefined): void {
   }
   setActiveRuns(active.length);
   ctx.ui.setStatus?.("forge", forgeStatusLabel());
-  ctx.ui.setWidget?.(
-    "forge-runs",
-    active.map((run) => formatRunLine(run)),
-  );
+  ctx.ui.setWidget?.("forge-runs", formatRunRows(active, { max: 3 }));
 }
 
 function summary(runs: RunRecord[]): string {
-  return runs.map((run) => formatRunLine(run)).join("\n");
+  // The streaming content text and the collapsed inline block share ONE
+  // aggregate line; the per-run rows live only in the forge-runs widget and
+  // the Ctrl+O expansion (docs/visibility.md).
+  return formatRunSummary(runs);
 }
 
 /**
@@ -491,38 +492,47 @@ export function registerDispatchTool(
         refreshUi(ctx);
       }
     },
-    renderCall: (args: DispatchInput, theme?: { fg?: (color: string, text: string) => string }) => {
+    renderCall: (
+      args: DispatchInput,
+      theme?: { fg?: (color: string, text: string) => string },
+      context?: { expanded?: boolean },
+    ) => {
       const tasks = args.parallel?.length ? args.parallel : [{ agent: args.agent ?? "…", prompt: args.prompt ?? "…" }];
-      const heading =
-        tasks.length > 1
-          ? `forge dispatch · parallel (${tasks.length})`
-          : `forge dispatch · ${tasks[0]?.agent ?? "…"}`;
-      const lines = [theme?.fg?.("accent", heading) ?? heading];
-      for (const task of tasks.slice(0, 4)) {
-        const prompt = task.prompt.replace(/\s+/g, " ").trim();
-        lines.push(`  ${task.agent}${task.effort ? ` [${task.effort}]` : ""}: ${prompt.slice(0, 70)}`);
-      }
-      if (tasks.length > 4) lines.push(`  … +${tasks.length - 4} more`);
+      const heading = formatDispatchHeading(tasks);
+      const lines = [
+        theme?.fg?.("accent", heading) ?? heading,
+        ...formatDispatchTasks(tasks, { expanded: Boolean(context?.expanded) }),
+      ];
       return new Text(lines.join("\n"), 0, 0);
     },
       renderResult: (
       result: { details?: DispatchDetails; content?: Array<{ type: string; text?: string }> },
       renderOptions: { expanded?: boolean },
       _theme?: { fg?: (color: string, text: string) => string },
+      _context?: { args?: DispatchInput },
     ) => {
       const details = result.details;
       if (!details || details.runs.length === 0) {
         return new Text(result.content?.find((item) => item.type === "text")?.text ?? "(no output)", 0, 0);
       }
-      const lines = details.runs.map((run) =>
-        formatRunLine(run, { expanded: Boolean(renderOptions.expanded) }),
-      );
-      if (renderOptions.expanded) {
+      const expanded = Boolean(renderOptions.expanded);
+      const lines: string[] = [];
+      // No heading/task-line fallback here: Pi re-invokes renderCall with the
+      // new `expanded` value on every Ctrl+O flip (tool-execution.js:235 →
+      // setExpanded → updateDisplay), so the call block already carries the
+      // heading and prompts. Duplicating them here printed every prompt twice.
+      // Collapsed shows a single aggregate summary line only: the forge-runs
+      // widget already carries the live per-run rows, so collapsed per-run
+      // rows would print every agent twice on the same screen.
+      if (expanded) {
+        lines.push(...formatRunRows(details.runs, { expanded }));
         const usage = details.runs.reduce(
           (total, run) => total + (run.usage?.cost ?? 0),
           0,
         );
         if (usage > 0) lines.push(`total cost: $${usage.toFixed(4)}`);
+      } else {
+        lines.push(formatRunSummary(details.runs));
       }
       return new Text(lines.join("\n"), 0, 0);
     },

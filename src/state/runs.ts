@@ -3,6 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { readJson, stateRoot, writeJson } from "./store.js";
+import { toolTargetArg } from "../ui/activity.js";
 
 export type RunStatus =
   | "pending"
@@ -158,18 +159,10 @@ function captureUsage(run: RunRecord, message: Record<string, unknown>): void {
 
 function toolLabel(name: unknown, args: unknown): string {
   const toolName = typeof name === "string" ? name : "tool";
-  if (!args || typeof args !== "object" || Array.isArray(args)) return toolName;
-  const record = args as Record<string, unknown>;
-  const value =
-    record.command ??
-    record.path ??
-    record.file_path ??
-    record.pattern ??
-    record.query ??
-    record.url;
-  if (typeof value !== "string" || value.length === 0) return toolName;
-  const short = value.replace(/\s+/g, " ").trim();
-  return `${toolName} ${short.length > 70 ? `${short.slice(0, 69)}…` : short}`;
+  const target = toolTargetArg(name, args);
+  if (target === undefined) return toolName;
+  const short = target.length > 70 ? `${target.slice(0, 69)}…` : target;
+  return `${toolName} ${short}`;
 }
 
 export function applyRunEvent(run: RunRecord, event: Record<string, unknown>): void {
